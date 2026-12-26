@@ -914,7 +914,7 @@ remoteKeys.init({ cecLog: cecVolume.hasLog, cecMonitor: cecDevice.available, son
 // bar in place of LG's, which over ARC shows only the first. Only while switched on.
 // On webOS 11, where that bar cannot be drawn, the input bar's app draws the
 // level in an overlay (lib/volumeoverlay.js), with LG's bar hidden for as long.
-volumeOverlay.init({ luna: luna, stateDir: __dirname, keySeen: speakerBar.keySeen,
+volumeOverlay.init({ luna: luna, lunaUrgent: lunaTransport.callUrgent, stateDir: __dirname, keySeen: speakerBar.keySeen,
   style: remoteKeys.speakerOverlayStyle,
   surfaceTone: function () { return glasshouseHome ? glasshouseHome.surfaceTone() : 'graphite'; },
   installApp: function (action, cb) { tvApp(action, cb, 'inputbar-app'); } });

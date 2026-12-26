@@ -19,6 +19,14 @@
  * only some presses, so LG's bar is left to show alone (#2251, #2296). A file beside the config marks it hidden, so a server that was killed,
  * or the restore before uninstalling, puts LG's bar back.
  *
+ * The launch is slow, about 40 ms of LG's launcher for each level on a C3
+ * (webOS 11.2), so only the first press uses it. The page then connects here
+ * (attach) and its window stays up, drawing nothing between presses: later
+ * levels go down that connection, drawn 4 to 27 ms after they are sent. The
+ * window takes no keys. The server ends it KEEP_MS after the last level, not
+ * the page, so no level is sent to a window about to close. Without the
+ * connection, each level is a launch and the page closes itself.
+ *
  * Strict ES5: runs on node 0.12.
  */
 var fs = require('fs');
@@ -29,6 +37,10 @@ var OSD_KEY = 'com.webos.surfacemanager.volumeOSD';
 var MARKER = 'volume-osd-hidden';
 // The app closes 1.8 s after its last level; loaded again once it has.
 var PRELOAD_AFTER_MS = 2600;
+// Once the page's connection has ended: its window is gone 170 ms later.
+var PRELOAD_AFTER_END_MS = 500;
+// How long the window stays up, unseen, after a level.
+var KEEP_MS = 30000;
 var INSTALL_RETRY_MS = 15000;
 /*
  * A key pressed while the bar is up reaches the bar's window, not the app
@@ -43,6 +55,7 @@ var INSTALL_TRIES = 4;
 var BUSY_TRIES = 40;
 
 var lunaFn = null;
+var launchFn = null;       // luna, ahead of the calls waiting: someone pressed a key
 var installFn = null;      // (action, cb): the input bar app's install script
 var stateDir = null;
 var onFn = function () { return true; };
@@ -57,6 +70,11 @@ var installing = false;
 var installTries = 0;
 var busyTries = 0;
 var timer = null;
+var page = null;           // the response the page with its window up is listening on
+var keepTimer = null;
+// Counts the levels: one launched and also sent on the connection is drawn once, and never after a later one.
+var seq = 0;
+var lastParams = null;
 
 function markerFile(dir) {
   return path.join(dir || stateDir || '.', MARKER);
@@ -98,7 +116,7 @@ function showLgBar(cb) {
 
 function preload() {
   timer = null;
-  if (!active || !installed || !onFn()) return;
+  if (!active || !installed || !onFn() || page) return;
   lunaFn('com.webos.applicationManager/launch', { id: APP, preload: 'full' }, function () {});
 }
 
@@ -161,16 +179,59 @@ function following(on) {
     ensureApp();
     if (installed) preloadIn(PRELOAD_AFTER_MS);
   } else {
+    endPage();
     clearTimeout(timer);
     timer = null;
     showLgBar();
   }
 }
 
+function keep() {
+  clearTimeout(keepTimer);
+  keepTimer = setTimer(endPage, KEEP_MS);
+  if (keepTimer && keepTimer.unref) keepTimer.unref();
+}
+
+// The page told to close its window.
+function endPage() {
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  if (!page) return;
+  var res = page;
+  page = null;
+  res.end('event: close\ndata: {}\n\n');
+  if (active) preloadIn(PRELOAD_AFTER_END_MS);
+}
+
+function sendLevel(res) {
+  res.write('data: ' + JSON.stringify(lastParams) + '\n\n');
+}
+
+/*
+ * The page, its window now up, listening for the next levels on res, an open
+ * event stream. It is sent the last level at once: one shown while it was
+ * connecting may still be on its way through LG's launcher.
+ */
+function attach(res) {
+  if (page) page.end();
+  page = res;
+  res.on('close', function () {
+    if (page !== res) return;
+    page = null;
+    clearTimeout(keepTimer);
+    keepTimer = null;
+    if (active) preloadIn(PRELOAD_AFTER_END_MS);
+  });
+  if (!active) return endPage();
+  if (lastParams) sendLevel(res);
+  keep();
+}
+
 // The sound system stopped answering: LG's bar is back until it does again.
 function lost() {
   if (!heard) return;
   heard = false;
+  endPage();
   if (lunaFn) showLgBar();
 }
 
@@ -202,9 +263,16 @@ function show(level, muted, cb) {
   var tone = surfaceToneFn();
   if (tone === 'blue-grey') params.blueGrey = true;
   else if (tone === 'black') params.black = true;
+  params.seq = ++seq;
+  lastParams = params;
+  if (page) {
+    sendLevel(page);
+    keep();
+    return cb({ ok: true });
+  }
   // Tried even before the app is known to be there, as it usually is from before;
   // a launch it refuses has it put on the TV.
-  lunaFn('com.webos.applicationManager/launch', { id: APP, params: params }, function (r) {
+  launchFn('com.webos.applicationManager/launch', { id: APP, params: params }, function (r) {
     var ok = !!(r && r.returnValue);
     if (ok) installed = true;
     else { installed = false; ensureApp(); }
@@ -214,7 +282,7 @@ function show(level, muted, cb) {
 }
 
 /*
- * opts.luna (call), opts.installApp(action, cb) the input bar app's install
+ * opts.luna (call), opts.lunaUrgent (the same ahead of the queue), opts.installApp(action, cb) the input bar app's install
  * script, opts.stateDir where the marker is kept, opts.on() whether the TV is
  * on, opts.keySeen() whether the TV logs the volume keys it sends the sound
  * system, opts.surfaceTone() the Appearance tab's colour, opts.setTimeout for the tests.
@@ -224,6 +292,12 @@ function init(opts) {
   clearTimeout(timer);
   timer = null;
   lunaFn = opts.luna || null;
+  launchFn = opts.lunaUrgent || lunaFn;
+  clearTimeout(keepTimer);
+  keepTimer = null;
+  page = null;
+  seq = 0;
+  lastParams = null;
   installFn = opts.installApp || null;
   stateDir = opts.stateDir || null;
   onFn = typeof opts.on === 'function' ? opts.on : function () { return true; };
@@ -245,6 +319,7 @@ module.exports = {
   show: show,
   lost: lost,
   passKey: passKey,
+  attach: attach,
   showLgBar: showLgBar,
   isActive: function () { return active; },
   restoreLgBar: restoreLgBar,

@@ -95,7 +95,7 @@ step('a level launches the app with it, a muted one says so, and it is loaded ag
   overlay.show(24, false, function (r) { assert.strictEqual(r.ok, true); });
   overlay.show(24, true);
   var shown = launches();
-  assert.deepEqual(shown[0], { id: overlay.APP, params: { glasshouse: 'osd', what: 'volume', level: 24, style: 'vertical' } });
+  assert.deepEqual(shown[0], { id: overlay.APP, params: { glasshouse: 'osd', what: 'volume', level: 24, style: 'vertical', seq: 1 } });
   assert.strictEqual(shown[1].params.muted, true);
   tone = 'blue-grey';
   overlay.show(25, false);
@@ -265,6 +265,89 @@ step('passes the chosen overlay style (vertical pill or dial) when launching', f
   overlay.show(25, false);
   launch = calls.filter(function (c) { return c.uri === 'com.webos.applicationManager/launch'; }).pop();
   assert.strictEqual(launch.payload.params.style, 'vertical');
+});
+
+// The page's connection: what was written to it, and whether it was ended.
+function fakePage() {
+  var res = new (require('events').EventEmitter)();
+  res.sent = [];
+  res.ended = false;
+  res.write = function (s) { res.sent.push(s); };
+  res.end = function (s) { if (s) res.sent.push(s); res.ended = true; };
+  res.levels = function () {
+    return res.sent.filter(function (s) { return /^data: /.test(s); }).map(function (s) { return JSON.parse(s.slice(6)); });
+  };
+  return res;
+}
+function following() {
+  start();
+  installed = true;
+  overlay.following(true);
+  overlay.show(20, false);
+  timers = [];
+}
+
+step('with the page connected, levels go to it with no launch, starting with the last one', function () {
+  following();
+  var page = fakePage();
+  overlay.attach(page);
+  assert.deepEqual(page.levels(), [launches()[0].params], 'the one launched, by the same number');
+  overlay.show(21, false, function (r) { assert.strictEqual(r.ok, true); });
+  overlay.show(21, true);
+  assert.strictEqual(launches().length, 1);
+  assert.deepEqual(page.levels().map(function (p) { return [p.level, !!p.muted, p.seq]; }), [[20, false, 1], [21, false, 2], [21, true, 3]]);
+});
+
+step('the window is closed by the server some time after the last level, and the app loaded again', function () {
+  following();
+  var page = fakePage();
+  overlay.attach(page);
+  overlay.show(21, false);
+  timers.pop().fn();
+  assert.ok(page.ended && /^event: close/.test(page.sent[page.sent.length - 1]));
+  timers.pop().fn();
+  assert.deepEqual(launches().pop(), { id: overlay.APP, preload: 'full' });
+  overlay.show(22, false);
+  assert.strictEqual(launches().pop().params.level, 22, 'the next level is a launch again');
+});
+
+step('a page that goes away has the next level launched, and an older one going does not end a newer one', function () {
+  following();
+  var first = fakePage(), second = fakePage();
+  overlay.attach(first);
+  overlay.attach(second);
+  assert.ok(first.ended);
+  first.emit('close');
+  overlay.show(21, false);
+  assert.strictEqual(second.levels().pop().level, 21);
+  second.emit('close');
+  overlay.show(22, false);
+  assert.strictEqual(launches().pop().params.level, 22);
+});
+
+step('leaving ARC, or a sound system that stops answering, closes the window', function () {
+  [function () { overlay.following(false); }, overlay.lost].forEach(function (leave) {
+    following();
+    var page = fakePage();
+    overlay.attach(page);
+    leave();
+    assert.ok(page.ended);
+  });
+  overlay.following(false);
+  var late = fakePage();
+  overlay.attach(late);
+  assert.ok(late.ended, 'nor is one that connects after kept');
+});
+
+step('a level is launched ahead of the calls waiting', function () {
+  start();
+  var urgent = [];
+  overlay.init({ luna: luna, lunaUrgent: function (uri, payload) { urgent.push(payload.params.level); }, stateDir: dir,
+    installApp: function (action, cb) { cb({ ok: true, supported: true, installed: true }); },
+    setTimeout: function (fn, ms) { return { fn: fn, ms: ms }; } });
+  overlay.following(true);
+  overlay.show(20, false);
+  assert.deepEqual(urgent, [20]);
 });
 
 steps.forEach(function (s) { s.fn(); console.log('  ✓ ' + s.name); });

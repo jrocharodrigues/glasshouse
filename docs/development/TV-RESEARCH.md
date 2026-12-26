@@ -5257,6 +5257,23 @@ HDMI 3 in front.
 - `applicationManager/running` with `"subscribe": true` answers at once and
   on every change to the running apps.
 
+## An overlay window that takes no keys (webOS 11.2.0, C3)
+
+Measured on an OLED42C34LA with the input bar's app over Glasshouse Home.
+
+- `webOSSystem.setWindowProperty('needFocus', 'false')`, called by the page
+  while it is still preloaded or once its window is up, leaves the remote's
+  keys and `getFocusedWindowInfo` with the app under it; `'true'` takes them
+  again. A later launch of the app does not change it.
+- A preloaded page cannot show its own window: `webOSSystem.activate()` left
+  `document.hidden` true. `webOSSystem.deactivate()` ended the page.
+- `applicationManager/launch` through luna-send reached a page already up after
+  about 40 ms, and one still hidden after 40 to 63 ms, drawn 13 to 90 ms later;
+  one launch of 15 took 360 ms. The same level over an `EventSource` from the
+  TV itself was drawn after 4 to 27 ms.
+- The window up with nothing drawn took about 15 MB, and no more processor time
+  in surface-manager or WebAppMgr than none.
+
 ## Hue Sync settings service
 
 A supplied Luna bus capture of retail Hue Sync 1.10.189 shows `/get` values

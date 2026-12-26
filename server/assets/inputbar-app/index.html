@@ -355,6 +355,46 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     osdPaint();
     return changed;
   }
+  /*
+   * A sound system's volume, on webOS 11: the window takes no keys, which stay
+   * with the app under it, and stays up between presses, drawing nothing, while
+   * the server sends the levels here (lib/volumeoverlay.js). The server says
+   * when to close it. Anything else the page is opened for takes keys again.
+   */
+  var levels = null, lastSeq = 0, keysOff = false;
+  function takeKeys(on) {
+    if (on !== keysOff) return;
+    var sys = window.webOSSystem || window.PalmSystem;
+    if (!sys || !sys.setWindowProperty) return;
+    keysOff = !on;
+    try {
+      sys.setWindowProperty('needFocus', on ? 'true' : 'false');
+      if (sys.setInputRegion) sys.setInputRegion([on ? { x: 0, y: 0, width: 1920, height: 1080 } : { x: 0, y: 0, width: 1, height: 1 }]);
+    } catch (e) {}
+  }
+  function stopLevels() {
+    if (levels) levels.close();
+    levels = null;
+    lastSeq = 0;
+  }
+  function endLevels() {
+    if (!levels) return;
+    stopLevels();
+    // With a level showing, osdClose closes the window when its time is up.
+    if (!osdOpen) window.close();
+  }
+  function followLevels() {
+    if (levels || !keysOff || !window.EventSource) return;
+    levels = new EventSource(BASE + '/api/volumeoverlay/levels');
+    levels.onmessage = function (e) {
+      var p = null;
+      try { p = JSON.parse(e.data); } catch (x) {}
+      if (p) osdShow(p);
+    };
+    levels.addEventListener('close', endLevels);
+    levels.onerror = endLevels;
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) endLevels(); });
   function osdStill() {
     clearTimeout(osdTimer);
     osdTimer = setTimeout(osdClose, OSD_IDLE_MS);
@@ -369,6 +409,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     document.body.className = osdStyle + osdTone + (osdVolume ? ' vol' : '') + (osdVolume && osdMuted ? ' muted' : '');
     // Not closed for real if a press shows the bar again while it fades (osdShow).
     clearTimeout(osdCloseTimer);
+    if (levels) return;
     osdCloseTimer = setTimeout(function () { window.close(); }, 170);
   }
   function osdFollow() {
@@ -388,6 +429,15 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     if (vOpen) { clearInterval(vPoll); vPoll = null; clearTimeout(vTimer); vOpen = false; }
     var level = Math.max(0, Math.min(100, Math.round(Number(p.level))));
     if (isNaN(level)) return osdClose();
+    if (p.what === 'volume') {
+      // Drawn already, or a later one is: it came both ways.
+      if (levels && p.seq <= lastSeq) return;
+      lastSeq = p.seq || 0;
+      takeKeys(false);
+    } else {
+      stopLevels();
+      takeKeys(true);
+    }
     clearTimeout(switchTimer);
     clearTimeout(idle);
     clearTimeout(osdCloseTimer);
@@ -401,7 +451,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     osdBodyClass();
     osdStill();
     // The volume comes with each launch, so there is no level to ask the server for.
-    if (osdVolume) { clearInterval(osdPoll); osdPoll = null; }
+    if (osdVolume) { clearInterval(osdPoll); osdPoll = null; followLevels(); }
     else osdFollow();
   }
   // The Appearance tab's colour, graphite unless it is one of these.
@@ -598,6 +648,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     osdCloseTimer = setTimeout(function () { window.close(); }, 220);
   }
   function voiceShow() {
+    stopLevels();
+    takeKeys(true);
     clearTimeout(switchTimer);
     clearTimeout(idle);
     clearTimeout(osdTimer);
@@ -642,6 +694,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   }
   function showSwitcher() {
     if (switching) return strip.step(1);
+    stopLevels();
+    takeKeys(true);
     clearTimeout(idle);
     clearTimeout(switchTimer);
     clearTimeout(osdCloseTimer);
@@ -681,7 +735,9 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     }
     // The volume's bar is up for whatever is on the screen, which the key was meant
     // for: it goes at once, and the server sends the key on once its window is gone.
-    if (osdOpen && osdVolume) {
+    // Only where the window could not be kept from taking keys.
+    if (osdVolume && (osdOpen || levels)) {
+      stopLevels();
       osdClose();
       postKey(k);
       e.preventDefault();
@@ -790,6 +846,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
    * time the kept-alive app is opened after closing.
    */
   function start() {
+    stopLevels();
+    takeKeys(true);
     var sequence = ++openSequence;
     clearTimeout(switchTimer);
     closing = false;
