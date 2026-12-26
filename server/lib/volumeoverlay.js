@@ -46,7 +46,7 @@ var OPEN_AFTER_END_MS = 500;
 var OPEN_AFTER_ON_MS = 300;
 // A window opened whose page did not connect, as while the app shows Home
 // Assistant voice's card, is opened again this long after, OPEN_TRIES times.
-var OPEN_AGAIN_MS = 30000;
+var OPEN_AGAIN_MS = 8000;
 var OPEN_TRIES = 4;
 var CLOSE_EVENT = 'event: close\ndata: {}\n\n';
 var INSTALL_RETRY_MS = 15000;
@@ -228,7 +228,7 @@ function sendLevel(res) {
  * connecting may still be on its way through LG's launcher.
  */
 function attach(res) {
-  if (!active || takesKeys) return res.end(CLOSE_EVENT);
+  if (!active || takesKeys || !tvOn) return res.end(CLOSE_EVENT);
   if (page) page.end();
   page = res;
   opened = 0;

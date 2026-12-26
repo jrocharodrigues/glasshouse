@@ -367,11 +367,13 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
    */
   var levels = null, lastSeq = 0, keysOff = false, keysOffAt = 0, keysTimer = null;
   // Floating, as the TV closes an overlay when an app comes to the front, 120 s
-  // after the last key and for a screen saver (webOS 11.2, a C3).
+  // after the last key and for a screen saver (webOS 11.2, a C3). It stays so
+  // when it takes keys again: made an overlay once more and then closed, it
+  // crashed surface-manager, and every app with it.
   function setKeys(on) {
     var sys = window.webOSSystem || window.PalmSystem;
     try {
-      sys.setWindowProperty('_WEBOS_WINDOW_TYPE', on ? '_WEBOS_WINDOW_TYPE_OVERLAY' : '_WEBOS_WINDOW_TYPE_FLOATING');
+      if (!on) sys.setWindowProperty('_WEBOS_WINDOW_TYPE', '_WEBOS_WINDOW_TYPE_FLOATING');
       sys.setWindowProperty('needFocus', on ? 'true' : 'false');
       if (sys.setInputRegion) sys.setInputRegion([{ x: 0, y: 0, width: on ? 1920 : 0, height: on ? 1080 : 0 }]);
     } catch (e) {}
@@ -950,8 +952,9 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       if (p.press === seenPress) return;
       seenPress = p.press;
     }
-    // The volume's window opened ahead of the first key: not while the page is showing something else.
-    if (p.ready && (vOpen || switching || osdOpen || /\bon\b/.test(document.body.className))) return;
+    // The volume's window opened ahead of the first key: not while the page is showing something else,
+    // or the input bar is still waiting for its row.
+    if (p.ready && (vOpen || switching || osdOpen || (waiting > 0 && !closing) || /\bon\b/.test(document.body.className))) return;
     if (p.what === 'volume') takeKeys(false);
     var sys = window.webOSSystem || window.PalmSystem;
     try { if (sys && sys.activate) sys.activate(); } catch (err) {}
@@ -970,7 +973,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       idleUntilOpened = false;
       return start();
     }
-    if (idleUntilOpened || closing || document.hidden) { idleUntilOpened = false; start(); }
+    // levels: the window is up for the volume, with no bar in it.
+    if (levels || idleUntilOpened || closing || document.hidden) { idleUntilOpened = false; start(); }
     else if (!pressCloses) setFocus(focus + 1, true);
     else if (vOpen) return;
     // Nothing drawn and nothing asked for: the level bar is still fading out.

@@ -1084,7 +1084,7 @@ async function visitVolumeLevels(browser, base, problems) {
     await expect('told to close', { closed: 1, shut: true });
     await launch(params(24, 5));
     await launch({ glasshouse: 'voice' });
-    await expect('opened for something else', { up: false, streams: 2, shut: true, focus: 'true', type: 'OVERLAY' });
+    await expect('opened for something else', { up: false, streams: 2, shut: true, focus: 'true', type: 'FLOATING' });
     await page.evaluate(() => { document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { glasshouse: 'osd', what: 'volume', style: 'dial', level: 25, seq: 6 } })); });
     await page.clock.runFor(1000);
     const sent = page.waitForRequest(r => /volumeoverlay\/key$/.test(r.url()));
@@ -1092,6 +1092,13 @@ async function visitVolumeLevels(browser, base, problems) {
     const key = (await sent).postDataJSON();
     if (key.keyCode !== 39 || key.unexpected !== true) fail('a key taken was sent as ' + JSON.stringify(key));
     await expect('a key taken', { up: false, shut: true });
+    await page.clock.runFor(1000);
+    const ready = { glasshouse: 'osd', what: 'volume', ready: true, seq: 6 };
+    await launch(ready);
+    await expect('opened ahead again', { shut: false, focus: 'false' });
+    // Both in one go: the input bar is still waiting for its row when the volume's window is asked for.
+    await page.evaluate(ready => { for (const detail of [{}, ready]) document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail })); }, ready);
+    await expect('the input bar opened over it', { shut: true, focus: 'true', type: 'FLOATING' });
   } catch (e) { fail(e.message.split('\n')[0]); } finally { await page.close(); }
 }
 
