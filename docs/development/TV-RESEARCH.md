@@ -5271,6 +5271,14 @@ Measured on an OLED42C34LA with the input bar's app over Glasshouse Home.
   about 40 ms, and one still hidden after 40 to 63 ms, drawn 13 to 90 ms later;
   one launch of 15 took 360 ms. The same level over an `EventSource` from the
   TV itself was drawn after 4 to 27 ms.
+- Another app or Glasshouse Home coming to the front hides an overlay window
+  already up (`NL_VSC` with `visible:false`), one that takes no keys too. So do
+  the screen saver starting and the compositor's 120 s timer after the last key
+  (`userActivityTimeout`), which ends the page with no event in it. Opened
+  again after that timer, the window stays.
+- A page newly loaded that draws nothing has its window shown 8 s after the
+  launch, and one with a coloured dot as well. With a character of text, at 1 %
+  opacity, it is shown after 0.2 to 0.45 s.
 - The window up with nothing drawn took about 15 MB, and no more processor time
   in surface-manager or WebAppMgr than none.
 

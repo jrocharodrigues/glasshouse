@@ -24,8 +24,9 @@
  * opened before any key, drawing nothing and taking no keys, and its page
  * connects here (attach). Levels go down that connection, drawn 8 to 23 ms
  * after the command. It stays up while the sound goes out over ARC and the TV
- * is on, and only the server ends it, so no level is sent to a window about to
- * close. Without the connection, each level is a launch and the page closes
+ * is on, and Glasshouse's side of it only ends from here, so no level is sent to
+ * a window about to close. The TV closes it too, as another app comes to the
+ * front and 120 s after the last key: it is opened again. Without the connection, each level is a launch and the page closes
  * itself.
  *
  * Strict ES5: runs on node 0.12.
