@@ -265,6 +265,7 @@ function handleAppsAndOverlaysRoute(req, res, u, pathname) {
   if (pathname === '/api/volumeoverlay/key' && req.method === 'POST') {
     if (!fromTV(req)) return send(res, 403, JSON.stringify({ ok: false, error: 'from the TV only' }));
     return readJsonBody(req, res, function (body) {
+      if (body && body.unexpected === true) volumeOverlayModule.keyTaken();
       volumeOverlayModule.passKey(body && body.keyCode, function (r) { send(res, 200, JSON.stringify(r)); });
     });
   }

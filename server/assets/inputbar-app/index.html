@@ -247,11 +247,12 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
     });
   }
-  function postKey(code) {
+  // unexpected: taken by a window set to take no keys.
+  function postKey(code, unexpected) {
     var x = new XMLHttpRequest();
     x.open('POST', BASE + '/api/volumeoverlay/key', true);
     x.setRequestHeader('Content-Type', 'application/json');
-    x.send(JSON.stringify({ keyCode: code }));
+    x.send(JSON.stringify({ keyCode: code, unexpected: !!unexpected }));
   }
   function getJson(url, cb) {
     var x = new XMLHttpRequest();
@@ -364,16 +365,26 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
    * the server sends the levels here (lib/volumeoverlay.js). The server says
    * when to close it. Anything else the page is opened for takes keys again.
    */
-  var levels = null, lastSeq = 0, keysOff = false;
-  function takeKeys(on) {
-    if (on !== keysOff) return;
+  var levels = null, lastSeq = 0, keysOff = false, keysOffAt = 0, keysTimer = null;
+  // Floating, as the TV closes an overlay when an app comes to the front, 120 s
+  // after the last key and for a screen saver (webOS 11.2, a C3).
+  function setKeys(on) {
     var sys = window.webOSSystem || window.PalmSystem;
-    if (!sys || !sys.setWindowProperty) return;
-    keysOff = !on;
     try {
+      sys.setWindowProperty('_WEBOS_WINDOW_TYPE', on ? '_WEBOS_WINDOW_TYPE_OVERLAY' : '_WEBOS_WINDOW_TYPE_FLOATING');
       sys.setWindowProperty('needFocus', on ? 'true' : 'false');
-      if (sys.setInputRegion) sys.setInputRegion([on ? { x: 0, y: 0, width: 1920, height: 1080 } : { x: 0, y: 0, width: 1, height: 1 }]);
+      if (sys.setInputRegion) sys.setInputRegion([{ x: 0, y: 0, width: on ? 1920 : 0, height: on ? 1080 : 0 }]);
     } catch (e) {}
+  }
+  function takeKeys(on) {
+    var sys = window.webOSSystem || window.PalmSystem;
+    if (on !== keysOff || !sys || !sys.setWindowProperty) return;
+    keysOff = !on;
+    keysOffAt = Date.now();
+    clearTimeout(keysTimer);
+    setKeys(on);
+    // Again once the window is up: a new one can take the focus back.
+    if (!on) keysTimer = setTimeout(function () { setKeys(false); }, 60);
   }
   function stopLevels() {
     if (levels) levels.close();
@@ -754,7 +765,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     if (osdVolume && (osdOpen || levels)) {
       stopLevels();
       osdClose();
-      postKey(k);
+      // Not one that came as the setting was still being made.
+      postKey(k, keysOff && Date.now() - keysOffAt > 500);
       e.preventDefault();
       return;
     }

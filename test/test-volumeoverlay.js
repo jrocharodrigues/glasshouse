@@ -352,6 +352,24 @@ step('a page that goes away has the next level launched, and an older one going 
   assert.strictEqual(launches().pop().params.level, 22);
 });
 
+step('a window that takes a key all the same is closed and no longer kept up', function () {
+  following();
+  var page = fakePage();
+  overlay.attach(page);
+  overlay.keyTaken();
+  overlay.keyTaken();
+  assert.ok(page.ended);
+  timers.forEach(function (t) { t.fn(); });
+  assert.deepEqual(launches().pop(), { id: overlay.APP, preload: 'full' }, 'only loaded');
+  overlay.show(22, false);
+  assert.strictEqual(launches().pop().params.level, 22, 'each level is a launch');
+  timers = [];
+  var again = fakePage();
+  overlay.attach(again);
+  assert.ok(again.ended && /^event: close/.test(again.sent[0]), 'its page told to close by itself');
+  assert.strictEqual(timers.length, 0);
+});
+
 step('leaving ARC closes the window', function () {
   following();
   var page = fakePage();

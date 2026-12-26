@@ -24,10 +24,10 @@
  * opened before any key, drawing nothing and taking no keys, and its page
  * connects here (attach). Levels go down that connection, drawn 8 to 23 ms
  * after the command. It stays up while the sound goes out over ARC and the TV
- * is on, and Glasshouse's side of it only ends from here, so no level is sent to
- * a window about to close. The TV closes it too, as another app comes to the
- * front and 120 s after the last key: it is opened again. Without the connection, each level is a launch and the page closes
- * itself.
+ * is on, and the page never ends it, so no level is sent to a window about to
+ * close. One the TV closed is opened again. Without the connection, each level
+ * is a launch and the page closes itself: so too on a TV where the window took
+ * a key all the same (keyTaken), as one always up would take them all.
  *
  * Strict ES5: runs on node 0.12.
  */
@@ -48,6 +48,7 @@ var OPEN_AFTER_ON_MS = 300;
 // Assistant voice's card, is opened again this long after, OPEN_TRIES times.
 var OPEN_AGAIN_MS = 30000;
 var OPEN_TRIES = 4;
+var CLOSE_EVENT = 'event: close\ndata: {}\n\n';
 var INSTALL_RETRY_MS = 15000;
 /*
  * A key pressed while the bar is up reaches the bar's window, not the app
@@ -78,6 +79,7 @@ var installTries = 0;
 var busyTries = 0;
 var timer = null;
 var page = null;           // the response the page with its window up is listening on
+var takesKeys = false;     // the window took a key it was set not to, so it is not kept up
 var opened = 0;            // windows opened since a page last connected
 var tvOn = true;
 var picture = true;        // on, with its picture and no screen saver
@@ -127,13 +129,13 @@ function showLgBar(cb) {
  * The window opened ahead of the first key, drawing nothing. Not while the
  * picture is off or a screen saver shows, which a launch could end. seq is the
  * last level's, so that attach's copy of it is not drawn. Only loaded, with no
- * window, then, where volume keys may not reach the sound system, and where no
- * page connects.
+ * window, then, where volume keys may not reach the sound system, where the
+ * window takes keys, and where no page connects.
  */
 function open() {
   timer = null;
   if (!active || !installed || !onFn() || !tvOn || page) return;
-  if (!picture || !keySeenFn() || opened >= OPEN_TRIES) {
+  if (!picture || takesKeys || !keySeenFn() || opened >= OPEN_TRIES) {
     return lunaFn('com.webos.applicationManager/launch', { id: APP, preload: 'full' }, function () {});
   }
   opened++;
@@ -212,7 +214,7 @@ function endPage() {
   if (!page) return;
   var res = page;
   page = null;
-  res.end('event: close\ndata: {}\n\n');
+  res.end(CLOSE_EVENT);
   if (active) openIn(OPEN_AFTER_END_MS);
 }
 
@@ -226,6 +228,7 @@ function sendLevel(res) {
  * connecting may still be on its way through LG's launcher.
  */
 function attach(res) {
+  if (!active || takesKeys) return res.end(CLOSE_EVENT);
   if (page) page.end();
   page = res;
   opened = 0;
@@ -234,8 +237,15 @@ function attach(res) {
     page = null;
     if (active) openIn(OPEN_AFTER_END_MS);
   });
-  if (!active) return endPage();
   if (lastParams) sendLevel(res);
+}
+
+// The page's window took a key though it was set to take none.
+function keyTaken() {
+  if (takesKeys) return;
+  takesKeys = true;
+  console.log('volumeoverlay: the window takes the remote\'s keys on this TV; opened only for each change');
+  endPage();
 }
 
 // The TV's power state, as LG names it (lib/names.js).
@@ -316,6 +326,7 @@ function init(opts) {
   launchFn = opts.lunaUrgent || lunaFn;
   page = null;
   opened = 0;
+  takesKeys = false;
   tvOn = true;
   picture = true;
   seq = 0;
@@ -342,6 +353,7 @@ module.exports = {
   lost: lost,
   passKey: passKey,
   attach: attach,
+  keyTaken: keyTaken,
   powerChanged: powerChanged,
   showLgBar: showLgBar,
   isActive: function () { return active; },

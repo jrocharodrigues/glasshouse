@@ -5276,6 +5276,10 @@ Measured on an OLED42C34LA with the input bar's app over Glasshouse Home.
   the screen saver starting and the compositor's 120 s timer after the last key
   (`userActivityTimeout`), which ends the page with no event in it. Opened
   again after that timer, the window stays.
+- A window the page has made `_WEBOS_WINDOW_TYPE_FLOATING` (`setWindowProperty`,
+  as [Webos-EARC-Volume-Overlay](https://github.com/Nikolay1243/Webos-EARC-Volume-Overlay)
+  does) is not closed by any of the three. It shows over Home and YouTube, and
+  is still up after a screen saver, which showed nothing of it while it drew nothing.
 - A page newly loaded that draws nothing has its window shown 8 s after the
   launch, and one with a coloured dot as well. With a character of text, at 1 %
   opacity, it is shown after 0.2 to 0.45 s.

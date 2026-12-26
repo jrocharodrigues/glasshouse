@@ -1047,8 +1047,8 @@ async function visitVolumeLevels(browser, base, problems) {
   await page.addInitScript(() => {
     window.closed_ = 0;
     window.close = () => { window.closed_++; };
-    window.focusSet = [];
-    window.PalmSystem = { launchParams: '{"preload":"full"}', setWindowProperty: (k, v) => window.focusSet.push(k + ' ' + v) };
+    window.set = {};
+    window.PalmSystem = { launchParams: '{"preload":"full"}', setWindowProperty: (k, v) => { window.set[k] = v; } };
     window.streams = [];
     window.EventSource = class { constructor(url) { this.url = url; this.on = {}; window.streams.push(this); }
       addEventListener(n, f) { this.on[n] = f; } close() { this.shut = true; } };
@@ -1058,20 +1058,20 @@ async function visitVolumeLevels(browser, base, problems) {
   try {
     await page.goto(base + '/assets/inputbar-app/index.html');
     const state = () => page.evaluate(() => ({ number: document.querySelector('#rnum').textContent, up: /\bosdon\b/.test(document.body.className),
-      closed: window.closed_, streams: window.streams.length, shut: !!window.streams[window.streams.length - 1]?.shut, focus: window.focusSet.join() }));
+      closed: window.closed_, streams: window.streams.length, shut: !!window.streams[window.streams.length - 1]?.shut, focus: window.set.needFocus, type: String(window.set._WEBOS_WINDOW_TYPE).slice(19) }));
     const params = (level, seq) => ({ glasshouse: 'osd', what: 'volume', style: 'dial', level, seq });
     const launch = p => page.evaluate(p => { document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: p })); }, p);
     const send = p => page.evaluate(p => window.streams[window.streams.length - 1].onmessage({ data: JSON.stringify(p) }), p);
     const expect = async (what, wanted) => { const seen = await state(); for (const k in wanted) if (seen[k] !== wanted[k]) fail(what + ', ' + k + ' is ' + seen[k] + ', not ' + wanted[k]); };
     await launch({ glasshouse: 'osd', what: 'volume', ready: true, seq: 7 });
-    await expect('opened ahead', { up: false, closed: 0, streams: 1, focus: 'needFocus false' });
+    await expect('opened ahead', { up: false, closed: 0, streams: 1, focus: 'false', type: 'FLOATING' });
     await send(params(19, 7));
     await expect('the last level again', { up: false });
     await page.evaluate(() => window.streams.pop().on.close());
     await expect('closed unseen', { closed: 1 });
     await page.evaluate(() => { window.closed_ = 0; });
     await launch(params(20, 1));
-    await expect('launched', { number: '20', up: true, streams: 1, focus: 'needFocus false' });
+    await expect('launched', { number: '20', up: true, streams: 1, focus: 'false' });
     await send(params(22, 3));
     await launch(params(21, 2));
     await expect('an earlier level arriving late', { number: '22', up: true, streams: 1 });
@@ -1084,7 +1084,14 @@ async function visitVolumeLevels(browser, base, problems) {
     await expect('told to close', { closed: 1, shut: true });
     await launch(params(24, 5));
     await launch({ glasshouse: 'voice' });
-    await expect('opened for something else', { up: false, streams: 2, shut: true, focus: 'needFocus false,needFocus true' });
+    await expect('opened for something else', { up: false, streams: 2, shut: true, focus: 'true', type: 'OVERLAY' });
+    await page.evaluate(() => { document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: { glasshouse: 'osd', what: 'volume', style: 'dial', level: 25, seq: 6 } })); });
+    await page.clock.runFor(1000);
+    const sent = page.waitForRequest(r => /volumeoverlay\/key$/.test(r.url()));
+    await page.keyboard.press('ArrowRight');
+    const key = (await sent).postDataJSON();
+    if (key.keyCode !== 39 || key.unexpected !== true) fail('a key taken was sent as ' + JSON.stringify(key));
+    await expect('a key taken', { up: false, shut: true });
   } catch (e) { fail(e.message.split('\n')[0]); } finally { await page.close(); }
 }
 
