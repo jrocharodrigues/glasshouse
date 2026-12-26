@@ -106,7 +106,7 @@ step('a level launches the app with it, a muted one says so, and it is loaded ag
   assert.strictEqual(launches().pop().params.blueGrey, undefined);
   tone = 'graphite';
   timers[timers.length - 1].fn();
-  assert.deepEqual(launches()[4], { id: overlay.APP, preload: 'full' });
+  assert.deepEqual(launches()[4], { id: overlay.APP, params: { glasshouse: 'osd', what: 'volume', ready: true, seq: 4 } }, 'its window open again for the next key');
   overlay.show(-1, false, function (r) { assert.strictEqual(r.ok, false, 'a cleared level draws nothing'); });
   assert.strictEqual(launches().length, 5);
 });
@@ -298,17 +298,44 @@ step('with the page connected, levels go to it with no launch, starting with the
   assert.deepEqual(page.levels().map(function (p) { return [p.level, !!p.muted, p.seq]; }), [[20, false, 1], [21, false, 2], [21, true, 3]]);
 });
 
-step('the window is closed by the server some time after the last level, and the app loaded again', function () {
+step('the window closes as the TV goes off, and opens again once it is on, not over a screen saver', function () {
   following();
   var page = fakePage();
   overlay.attach(page);
-  overlay.show(21, false);
-  timers.pop().fn();
+  overlay.powerChanged('Screen Saver');
+  assert.ok(!page.ended, 'one already open stays');
+  overlay.powerChanged('Active Standby');
   assert.ok(page.ended && /^event: close/.test(page.sent[page.sent.length - 1]));
-  timers.pop().fn();
-  assert.deepEqual(launches().pop(), { id: overlay.APP, preload: 'full' });
-  overlay.show(22, false);
-  assert.strictEqual(launches().pop().params.level, 22, 'the next level is a launch again');
+  function runTimers() { var due = timers; timers = []; due.forEach(function (t) { t.fn(); }); }
+  runTimers();
+  assert.strictEqual(launches().length, 1, 'nothing while it is off');
+  overlay.powerChanged('Screen Saver');
+  overlay.show(20, false);
+  runTimers();
+  assert.deepEqual(launches().pop(), { id: overlay.APP, preload: 'full' }, 'only loaded over a screen saver');
+  overlay.powerChanged('Active');
+  runTimers();
+  assert.strictEqual(launches().pop().params.ready, true);
+});
+
+step('a window whose page never connects is given up, and the app only kept loaded', function () {
+  following();
+  overlay.powerChanged('Screen Saver');
+  overlay.powerChanged('Active');
+  var guard = 0;
+  while (timers.length && guard++ < 20) timers.shift().fn();
+  var made = launches().slice(1);
+  assert.strictEqual(made.filter(function (l) { return l.params; }).length, 4);
+  assert.deepEqual(made[made.length - 1], { id: overlay.APP, preload: 'full' });
+});
+
+step('no window is opened ahead where the TV has logged no volume key', function () {
+  start();
+  installed = true;
+  keySeen = false;
+  overlay.following(true);
+  timers.shift().fn();
+  assert.deepEqual(launches(), [{ id: overlay.APP, preload: 'full' }]);
 });
 
 step('a page that goes away has the next level launched, and an older one going does not end a newer one', function () {
@@ -325,15 +352,12 @@ step('a page that goes away has the next level launched, and an older one going 
   assert.strictEqual(launches().pop().params.level, 22);
 });
 
-step('leaving ARC, or a sound system that stops answering, closes the window', function () {
-  [function () { overlay.following(false); }, overlay.lost].forEach(function (leave) {
-    following();
-    var page = fakePage();
-    overlay.attach(page);
-    leave();
-    assert.ok(page.ended);
-  });
+step('leaving ARC closes the window', function () {
+  following();
+  var page = fakePage();
+  overlay.attach(page);
   overlay.following(false);
+  assert.ok(page.ended);
   var late = fakePage();
   overlay.attach(late);
   assert.ok(late.ended, 'nor is one that connects after kept');

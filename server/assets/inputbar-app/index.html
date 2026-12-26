@@ -357,7 +357,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   }
   /*
    * A sound system's volume, on webOS 11: the window takes no keys, which stay
-   * with the app under it, and stays up between presses, drawing nothing, while
+   * with the app under it, and stays up, drawing nothing between presses, while
    * the server sends the levels here (lib/volumeoverlay.js). The server says
    * when to close it. Anything else the page is opened for takes keys again.
    */
@@ -424,7 +424,19 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       });
     }, OSD_POLL_MS);
   }
+  // Its window up with nothing drawn, waiting for levels. seq: the last level's, which is not drawn again.
+  function osdReady(p) {
+    if (levels) return;
+    clearTimeout(osdCloseTimer);
+    closing = false;
+    osdVolume = true;
+    takeKeys(false);
+    lastSeq = p.seq || 0;
+    followLevels();
+    if (!levels) window.close();
+  }
   function osdShow(p) {
+    if (p.ready) return osdReady(p);
     // A level over the voice card takes its place.
     if (vOpen) { clearInterval(vPoll); vPoll = null; clearTimeout(vTimer); vOpen = false; }
     var level = Math.max(0, Math.min(100, Math.round(Number(p.level))));
@@ -923,6 +935,9 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       if (p.press === seenPress) return;
       seenPress = p.press;
     }
+    // The volume's window opened ahead of the first key: not while the page is showing something else.
+    if (p.ready && (vOpen || switching || osdOpen || /\bon\b/.test(document.body.className))) return;
+    if (p.what === 'volume') takeKeys(false);
     var sys = window.webOSSystem || window.PalmSystem;
     try { if (sys && sys.activate) sys.activate(); } catch (err) {}
     if (p.glasshouse === 'switcher') { idleUntilOpened = false; return showSwitcher(); }

@@ -1063,6 +1063,13 @@ async function visitVolumeLevels(browser, base, problems) {
     const launch = p => page.evaluate(p => { document.dispatchEvent(new CustomEvent('webOSRelaunch', { detail: p })); }, p);
     const send = p => page.evaluate(p => window.streams[window.streams.length - 1].onmessage({ data: JSON.stringify(p) }), p);
     const expect = async (what, wanted) => { const seen = await state(); for (const k in wanted) if (seen[k] !== wanted[k]) fail(what + ', ' + k + ' is ' + seen[k] + ', not ' + wanted[k]); };
+    await launch({ glasshouse: 'osd', what: 'volume', ready: true, seq: 7 });
+    await expect('opened ahead', { up: false, closed: 0, streams: 1, focus: 'needFocus false' });
+    await send(params(19, 7));
+    await expect('the last level again', { up: false });
+    await page.evaluate(() => window.streams.pop().on.close());
+    await expect('closed unseen', { closed: 1 });
+    await page.evaluate(() => { window.closed_ = 0; });
     await launch(params(20, 1));
     await expect('launched', { number: '20', up: true, streams: 1, focus: 'needFocus false' });
     await send(params(22, 3));

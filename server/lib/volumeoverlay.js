@@ -19,28 +19,34 @@
  * only some presses, so LG's bar is left to show alone (#2251, #2296). A file beside the config marks it hidden, so a server that was killed,
  * or the restore before uninstalling, puts LG's bar back.
  *
- * The launch is slow, about 40 ms of LG's launcher for each level on a C3
- * (webOS 11.2), so only the first press uses it. The page then connects here
- * (attach) and its window stays up, drawing nothing between presses: later
- * levels go down that connection, drawn 4 to 27 ms after they are sent. The
- * window takes no keys. The server ends it KEEP_MS after the last level, not
- * the page, so no level is sent to a window about to close. Without the
- * connection, each level is a launch and the page closes itself.
+ * The launch is slow, on a C3 (webOS 11.2) about 40 ms of LG's launcher for
+ * each level and 120 ms where the window has to come up, so the window is
+ * opened before any key, drawing nothing and taking no keys, and its page
+ * connects here (attach). Levels go down that connection, drawn 8 to 23 ms
+ * after the command. It stays up while the sound goes out over ARC and the TV
+ * is on, and only the server ends it, so no level is sent to a window about to
+ * close. Without the connection, each level is a launch and the page closes
+ * itself.
  *
  * Strict ES5: runs on node 0.12.
  */
 var fs = require('fs');
 var path = require('path');
+var names = require('./names');
 
 var APP = 'com.tvweb.inputbar';
 var OSD_KEY = 'com.webos.surfacemanager.volumeOSD';
 var MARKER = 'volume-osd-hidden';
 // The app closes 1.8 s after its last level; loaded again once it has.
-var PRELOAD_AFTER_MS = 2600;
+var OPEN_AFTER_MS = 2600;
 // Once the page's connection has ended: its window is gone 170 ms later.
-var PRELOAD_AFTER_END_MS = 500;
-// How long the window stays up, unseen, after a level.
-var KEEP_MS = 30000;
+var OPEN_AFTER_END_MS = 500;
+// After the TV is on again, or its screen saver has ended.
+var OPEN_AFTER_ON_MS = 300;
+// A window opened whose page did not connect, as while the app shows Home
+// Assistant voice's card, is opened again this long after, OPEN_TRIES times.
+var OPEN_AGAIN_MS = 30000;
+var OPEN_TRIES = 4;
 var INSTALL_RETRY_MS = 15000;
 /*
  * A key pressed while the bar is up reaches the bar's window, not the app
@@ -71,7 +77,9 @@ var installTries = 0;
 var busyTries = 0;
 var timer = null;
 var page = null;           // the response the page with its window up is listening on
-var keepTimer = null;
+var opened = 0;            // windows opened since a page last connected
+var tvOn = true;
+var picture = true;        // on, with its picture and no screen saver
 // Counts the levels: one launched and also sent on the connection is drawn once, and never after a later one.
 var seq = 0;
 var lastParams = null;
@@ -114,15 +122,27 @@ function showLgBar(cb) {
   restoreLgBar(lunaFn, stateDir, cb);
 }
 
-function preload() {
+/*
+ * The window opened ahead of the first key, drawing nothing. Not while the
+ * picture is off or a screen saver shows, which a launch could end. seq is the
+ * last level's, so that attach's copy of it is not drawn. Only loaded, with no
+ * window, then, where volume keys may not reach the sound system, and where no
+ * page connects.
+ */
+function open() {
   timer = null;
-  if (!active || !installed || !onFn() || page) return;
-  lunaFn('com.webos.applicationManager/launch', { id: APP, preload: 'full' }, function () {});
+  if (!active || !installed || !onFn() || !tvOn || page) return;
+  if (!picture || !keySeenFn() || opened >= OPEN_TRIES) {
+    return lunaFn('com.webos.applicationManager/launch', { id: APP, preload: 'full' }, function () {});
+  }
+  opened++;
+  lunaFn('com.webos.applicationManager/launch', { id: APP, params: { glasshouse: 'osd', what: 'volume', ready: true, seq: seq } }, function () {});
+  openIn(OPEN_AGAIN_MS);
 }
 
-function preloadIn(ms) {
+function openIn(ms) {
   clearTimeout(timer);
-  timer = setTimer(preload, ms);
+  timer = setTimer(open, ms);
   if (timer && timer.unref) timer.unref();
 }
 
@@ -149,7 +169,7 @@ function ensureApp() {
     if (ok) {
       installTries = 0;
       busyTries = 0;
-      if (active) preloadIn(PRELOAD_AFTER_MS);
+      if (active) openIn(OPEN_AFTER_MS);
       return;
     }
     if (never) return console.log('volumeoverlay: the app cannot be put on this TV');
@@ -177,7 +197,7 @@ function following(on) {
     installTries = 0;
     busyTries = 0;
     ensureApp();
-    if (installed) preloadIn(PRELOAD_AFTER_MS);
+    if (installed) openIn(OPEN_AFTER_MS);
   } else {
     endPage();
     clearTimeout(timer);
@@ -186,21 +206,13 @@ function following(on) {
   }
 }
 
-function keep() {
-  clearTimeout(keepTimer);
-  keepTimer = setTimer(endPage, KEEP_MS);
-  if (keepTimer && keepTimer.unref) keepTimer.unref();
-}
-
 // The page told to close its window.
 function endPage() {
-  clearTimeout(keepTimer);
-  keepTimer = null;
   if (!page) return;
   var res = page;
   page = null;
   res.end('event: close\ndata: {}\n\n');
-  if (active) preloadIn(PRELOAD_AFTER_END_MS);
+  if (active) openIn(OPEN_AFTER_END_MS);
 }
 
 function sendLevel(res) {
@@ -215,23 +227,31 @@ function sendLevel(res) {
 function attach(res) {
   if (page) page.end();
   page = res;
+  opened = 0;
   res.on('close', function () {
     if (page !== res) return;
     page = null;
-    clearTimeout(keepTimer);
-    keepTimer = null;
-    if (active) preloadIn(PRELOAD_AFTER_END_MS);
+    if (active) openIn(OPEN_AFTER_END_MS);
   });
   if (!active) return endPage();
   if (lastParams) sendLevel(res);
-  keep();
+}
+
+// The TV's power state, as LG names it (lib/names.js).
+function powerChanged(raw) {
+  var state = names.powerState(raw);
+  var now = state === names.POWER_STATES.active || state === names.POWER_STATES.on;
+  tvOn = state.systemOn;
+  if (!tvOn) endPage();
+  if (now === picture) return;
+  picture = now;
+  if (now && active) openIn(OPEN_AFTER_ON_MS);
 }
 
 // The sound system stopped answering: LG's bar is back until it does again.
 function lost() {
   if (!heard) return;
   heard = false;
-  endPage();
   if (lunaFn) showLgBar();
 }
 
@@ -267,9 +287,9 @@ function show(level, muted, cb) {
   lastParams = params;
   if (page) {
     sendLevel(page);
-    keep();
     return cb({ ok: true });
   }
+  if (opened >= OPEN_TRIES) opened = OPEN_TRIES - 1;
   // Tried even before the app is known to be there, as it usually is from before;
   // a launch it refuses has it put on the TV.
   launchFn('com.webos.applicationManager/launch', { id: APP, params: params }, function (r) {
@@ -278,7 +298,7 @@ function show(level, muted, cb) {
     else { installed = false; ensureApp(); }
     cb({ ok: ok });
   });
-  preloadIn(PRELOAD_AFTER_MS);
+  openIn(OPEN_AFTER_MS);
 }
 
 /*
@@ -293,9 +313,10 @@ function init(opts) {
   timer = null;
   lunaFn = opts.luna || null;
   launchFn = opts.lunaUrgent || lunaFn;
-  clearTimeout(keepTimer);
-  keepTimer = null;
   page = null;
+  opened = 0;
+  tvOn = true;
+  picture = true;
   seq = 0;
   lastParams = null;
   installFn = opts.installApp || null;
@@ -320,6 +341,7 @@ module.exports = {
   lost: lost,
   passKey: passKey,
   attach: attach,
+  powerChanged: powerChanged,
   showLgBar: showLgBar,
   isActive: function () { return active; },
   restoreLgBar: restoreLgBar,
